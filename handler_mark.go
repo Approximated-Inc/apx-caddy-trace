@@ -14,9 +14,11 @@ import (
 // Phase "enter" emits route/edge_sequence_entered and snapshots request state.
 // Phase "post" snapshots current state, diffs vs last snapshot, emits request_mutation.
 //
-// VhostID, set on a vhost route's enter mark, binds the trace to that vhost:
-// a token signed for another vhost is revoked there, before any of the
-// route's handlers or its upstream run, and the request carries on untraced.
+// VhostID binds the trace to a vhost: a token signed for another vhost is
+// revoked at the mark, and the request carries on untraced, so nothing behind
+// the mark (the route's upstream included) is traced. The app puts a mark
+// with VhostID first in each vhost route. A mark with VhostID and no Phase
+// only checks the binding and emits nothing.
 type MarkHandler struct {
 	Phase    string            `json:"phase,omitempty"`
 	Label    string            `json:"label,omitempty"`

@@ -68,6 +68,55 @@ func TestTraceHandler_ConfigWithoutClusterRefusesEveryToken(t *testing.T) {
 	require.Empty(t, events, "fail closed: no configured cluster, no trace")
 }
 
+// The handler's own guard: a config without a cluster refuses even a token
+// whose claim matches it, independent of ValidateToken's claim checks.
+func TestTraceHandler_ZeroClusterNeverMatches(t *testing.T) {
+	app := newFakeTraceApp("s")
+	app.cluster = 0
+	h := bindingHandler(app)
+	payload := &TokenPayload{DebugRequestID: "dr-1", ClusterID: 0, VhostID: 42}
+	require.False(t, h.clusterMatches(payload))
+	payload.ClusterID = testClusterID
+	require.False(t, h.clusterMatches(payload))
+	app.cluster = testClusterID
+	require.True(t, h.clusterMatches(payload))
+}
+
+func TestTraceHandler_DeletesEveryValueEvenAfterAnEmptyOne(t *testing.T) {
+	app := newFakeTraceApp("s")
+	tok := validTokenFor(t, "s", TokenPayload{DebugRequestID: "dr-1"})
+	var seen []string
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		seen = r.Header.Values("X-APX-Debug-Trace")
+		return nil
+	})
+	r := httptest.NewRequest("GET", "/foo", nil)
+	r.Header.Add("X-APX-Debug-Trace", "")
+	r.Header.Add("X-APX-Debug-Trace", tok)
+	require.NoError(t, bindingHandler(app).ServeHTTP(httptest.NewRecorder(), r, next))
+	require.Empty(t, seen)
+	require.Empty(t, app.eventsCopy(), "only the first value is read")
+}
+
+// A bind-only mark (VhostID, no phase) emits nothing itself and revokes a
+// token for another vhost.
+func TestMarkHandler_BindOnlyMark(t *testing.T) {
+	for _, tc := range []struct {
+		vhost   int64
+		revoked bool
+	}{{42, false}, {43, true}} {
+		app := newFakeTraceApp("s")
+		ctx := newTraceContextFor(t, "tok", app)
+		ctx.VhostID = tc.vhost
+		h := &MarkHandler{VhostID: 42, app: app}
+		r := httptest.NewRequest("GET", "/foo", nil)
+		r = r.WithContext(withTrace(r.Context(), ctx))
+		require.NoError(t, h.ServeHTTP(httptest.NewRecorder(), r, nextHandlerOK()))
+		require.Equal(t, tc.revoked, ctx.Revoked())
+		require.Empty(t, app.eventsCopy())
+	}
+}
+
 // The vhost route's enter mark revokes a trace signed for another vhost:
 // nothing after it is emitted, not even the outer cluster_response, and the
 // handlers behind it (here the stand-in for the upstream) see no trace.

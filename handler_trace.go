@@ -69,22 +69,27 @@ func (h *TraceHandler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error { return
 
 // ServeHTTP is the hot path. Must be cheap when no trace header is present.
 func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	token := r.Header.Get(h.headerName)
-	if token == "" {
+	values := r.Header.Values(h.headerName)
+	if len(values) == 0 {
 		metricRequestsTotal.WithLabelValues("no_header").Inc()
 		return next.ServeHTTP(w, r)
 	}
 	// The token is ours alone: no later handler, edge rule or origin sees
-	// it, valid or not. Events carry it from tc.Token, never the header.
+	// it, valid or not, every value included. Events carry it from
+	// tc.Token, never the header.
 	r.Header.Del(h.headerName)
+	token := values[0]
+	if token == "" {
+		metricRequestsTotal.WithLabelValues("no_header").Inc()
+		return next.ServeHTTP(w, r)
+	}
 
 	payload, err := ValidateToken(token, h.app.Secret())
 	if err != nil {
 		metricRequestsTotal.WithLabelValues("invalid_token").Inc()
 		return next.ServeHTTP(w, r)
 	}
-	// Fail closed: a config without a cluster id honours no token.
-	if cid := h.app.ClusterID(); cid == 0 || payload.ClusterID != cid {
+	if !h.clusterMatches(payload) {
 		metricRequestsTotal.WithLabelValues("cluster_mismatch").Inc()
 		return next.ServeHTTP(w, r)
 	}
@@ -197,6 +202,13 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 
 	servErr = next.ServeHTTP(wrapped, req)
 	return servErr
+}
+
+// clusterMatches reports whether the token was signed for this cluster.
+// Fail closed: a config without a cluster id honours no token.
+func (h *TraceHandler) clusterMatches(p *TokenPayload) bool {
+	cid := h.app.ClusterID()
+	return cid != 0 && p.ClusterID == cid
 }
 
 // responseRecorder captures status + bytes + headers while still writing to w.
