@@ -22,18 +22,35 @@ func mintToken(t *testing.T, secret, payload string) string {
 
 func TestValidateToken_RoundTrip(t *testing.T) {
 	secret := "s3cret"
-	payload := `{"dr_id":"abc-123","vhost_id":42,"exp":9999999999}`
+	payload := `{"dr_id":"abc-123","cluster_id":9,"vhost_id":42,"exp":9999999999}`
 	tok := mintToken(t, secret, payload)
 
 	p, err := ValidateToken(tok, secret)
 	require.NoError(t, err)
 	require.Equal(t, "abc-123", p.DebugRequestID)
+	require.Equal(t, int64(9), p.ClusterID)
 	require.Equal(t, int64(42), p.VhostID)
+}
+
+// A token signed before the cluster and vhost claims existed binds to
+// nothing, so it is refused.
+func TestValidateToken_MalformedMissingBinding(t *testing.T) {
+	secret := "s"
+	for _, payload := range []string{
+		`{"dr_id":"x","vhost_id":1,"exp":9999999999}`,
+		`{"dr_id":"x","cluster_id":0,"vhost_id":1,"exp":9999999999}`,
+		`{"dr_id":"x","cluster_id":-3,"vhost_id":1,"exp":9999999999}`,
+		`{"dr_id":"x","cluster_id":3,"exp":9999999999}`,
+		`{"dr_id":"x","cluster_id":3,"vhost_id":0,"exp":9999999999}`,
+	} {
+		_, err := ValidateToken(mintToken(t, secret, payload), secret)
+		require.ErrorIs(t, err, ErrMalformedToken, payload)
+	}
 }
 
 func TestValidateToken_SignTokenRoundTrip(t *testing.T) {
 	secret := "rotate-me"
-	payload := TokenPayload{DebugRequestID: "dr-1", VhostID: 7, Exp: time.Now().Add(time.Hour).Unix()}
+	payload := TokenPayload{DebugRequestID: "dr-1", ClusterID: 3, VhostID: 7, Exp: time.Now().Add(time.Hour).Unix()}
 	tok, err := SignToken(payload, secret)
 	require.NoError(t, err)
 
@@ -51,7 +68,7 @@ func TestValidateToken_WrongSecret(t *testing.T) {
 
 func TestValidateToken_Expired(t *testing.T) {
 	secret := "s"
-	payload := `{"dr_id":"x","vhost_id":1,"exp":1}` // epoch 1970 — definitely expired
+	payload := `{"dr_id":"x","cluster_id":1,"vhost_id":1,"exp":1}` // epoch 1970 — definitely expired
 	tok := mintToken(t, secret, payload)
 	_, err := ValidateToken(tok, secret)
 	require.ErrorIs(t, err, ErrExpiredToken)
@@ -109,7 +126,7 @@ func TestValidateToken_MalformedMissingDrID(t *testing.T) {
 func TestValidateToken_EncodingContainsNoPaddingNoStdChars(t *testing.T) {
 	// Defensive: RawURL encoding must not emit '=' or '+' or '/'.
 	secret := "s"
-	payload := TokenPayload{DebugRequestID: "abc/+=", VhostID: 12, Exp: time.Now().Add(time.Hour).Unix()}
+	payload := TokenPayload{DebugRequestID: "abc/+=", ClusterID: 1, VhostID: 12, Exp: time.Now().Add(time.Hour).Unix()}
 	tok, err := SignToken(payload, secret)
 	require.NoError(t, err)
 	require.False(t, strings.ContainsAny(tok, "=+/"), "RawURL encoding should not emit = + /")

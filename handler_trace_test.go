@@ -18,14 +18,18 @@ import (
 
 // fakeTraceApp is an in-memory AppRef used throughout the test suite.
 type fakeTraceApp struct {
-	mu     sync.Mutex
-	events []Event
-	tokens []string
-	secret string
+	mu      sync.Mutex
+	events  []Event
+	tokens  []string
+	secret  string
+	cluster int64
 }
 
+// testClusterID is the cluster every fake app and default test token name.
+const testClusterID int64 = 7
+
 func newFakeTraceApp(secret string) *fakeTraceApp {
-	return &fakeTraceApp{secret: secret}
+	return &fakeTraceApp{secret: secret, cluster: testClusterID}
 }
 
 func (f *fakeTraceApp) EmitEvent(evt Event, token string) {
@@ -36,6 +40,8 @@ func (f *fakeTraceApp) EmitEvent(evt Event, token string) {
 }
 
 func (f *fakeTraceApp) Secret() string { return f.secret }
+
+func (f *fakeTraceApp) ClusterID() int64 { return f.cluster }
 
 func (f *fakeTraceApp) eventCount() int {
 	f.mu.Lock()
@@ -56,6 +62,12 @@ func validTokenFor(t *testing.T, secret string, payload TokenPayload) string {
 	t.Helper()
 	if payload.Exp == 0 {
 		payload.Exp = time.Now().Add(time.Hour).Unix()
+	}
+	if payload.ClusterID == 0 {
+		payload.ClusterID = testClusterID
+	}
+	if payload.VhostID == 0 {
+		payload.VhostID = 42
 	}
 	tok, err := SignToken(payload, secret)
 	require.NoError(t, err)

@@ -74,10 +74,18 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 		metricRequestsTotal.WithLabelValues("no_header").Inc()
 		return next.ServeHTTP(w, r)
 	}
+	// The token is ours alone: no later handler, edge rule or origin sees
+	// it, valid or not. Events carry it from tc.Token, never the header.
+	r.Header.Del(h.headerName)
 
 	payload, err := ValidateToken(token, h.app.Secret())
 	if err != nil {
 		metricRequestsTotal.WithLabelValues("invalid_token").Inc()
+		return next.ServeHTTP(w, r)
+	}
+	// Fail closed: a config without a cluster id honours no token.
+	if cid := h.app.ClusterID(); cid == 0 || payload.ClusterID != cid {
+		metricRequestsTotal.WithLabelValues("cluster_mismatch").Inc()
 		return next.ServeHTTP(w, r)
 	}
 
@@ -113,6 +121,9 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 	// the app a stable anchor for "last-leg" network timing that doesn't
 	// depend on how long the body takes to drain.
 	wrapped.onFirstWrite = func() {
+		if tc.Revoked() {
+			return
+		}
 		h.app.EmitEvent(Event{
 			Type:   EventClusterResponseStarted,
 			TsNs:   time.Now().UnixNano(),
@@ -126,6 +137,11 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 
 	var servErr error
 	defer func() {
+		if tc.Revoked() {
+			// The vhost route was not the token's vhost: emit nothing more.
+			// No recover here, so a panic carries on to Caddy as usual.
+			return
+		}
 		total := time.Since(tc.StartTime)
 		p := map[string]any{
 			"total_duration_ns": total.Nanoseconds(),

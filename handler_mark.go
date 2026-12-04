@@ -13,10 +13,15 @@ import (
 // MarkHandler emits trace breadcrumbs in the middle of a handler chain.
 // Phase "enter" emits route/edge_sequence_entered and snapshots request state.
 // Phase "post" snapshots current state, diffs vs last snapshot, emits request_mutation.
+//
+// VhostID, set on a vhost route's enter mark, binds the trace to that vhost:
+// a token signed for another vhost is revoked there, before any of the
+// route's handlers or its upstream run, and the request carries on untraced.
 type MarkHandler struct {
 	Phase    string            `json:"phase,omitempty"`
 	Label    string            `json:"label,omitempty"`
 	Metadata map[string]string `json:"metadata,omitempty"`
+	VhostID  int64             `json:"vhost_id,omitempty"`
 
 	app AppRef
 }
@@ -52,6 +57,11 @@ func (h *MarkHandler) UnmarshalCaddyfile(*caddyfile.Dispenser) error { return ni
 func (h *MarkHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	tc := FromContext(r.Context())
 	if tc == nil {
+		return next.ServeHTTP(w, r)
+	}
+	if h.VhostID != 0 && tc.VhostID != h.VhostID {
+		metricRequestsTotal.WithLabelValues("vhost_mismatch").Inc()
+		tc.Revoke()
 		return next.ServeHTTP(w, r)
 	}
 
