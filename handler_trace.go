@@ -69,7 +69,16 @@ func (h *TraceHandler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error { return
 
 // ServeHTTP is the hot path. Must be cheap when no trace header is present.
 func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	token := r.Header.Get(h.headerName)
+	values := r.Header.Values(h.headerName)
+	if len(values) == 0 {
+		metricRequestsTotal.WithLabelValues("no_header").Inc()
+		return next.ServeHTTP(w, r)
+	}
+	// The token is ours alone: no later handler, edge rule or origin sees
+	// it, valid or not, every value included. Events carry it from
+	// tc.Token, never the header.
+	r.Header.Del(h.headerName)
+	token := values[0]
 	if token == "" {
 		metricRequestsTotal.WithLabelValues("no_header").Inc()
 		return next.ServeHTTP(w, r)
@@ -78,6 +87,10 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 	payload, err := ValidateToken(token, h.app.Secret())
 	if err != nil {
 		metricRequestsTotal.WithLabelValues("invalid_token").Inc()
+		return next.ServeHTTP(w, r)
+	}
+	if !h.clusterMatches(payload) {
+		metricRequestsTotal.WithLabelValues("cluster_mismatch").Inc()
 		return next.ServeHTTP(w, r)
 	}
 
@@ -113,6 +126,9 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 	// the app a stable anchor for "last-leg" network timing that doesn't
 	// depend on how long the body takes to drain.
 	wrapped.onFirstWrite = func() {
+		if tc.Revoked() {
+			return
+		}
 		h.app.EmitEvent(Event{
 			Type:   EventClusterResponseStarted,
 			TsNs:   time.Now().UnixNano(),
@@ -126,6 +142,11 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 
 	var servErr error
 	defer func() {
+		if tc.Revoked() {
+			// The vhost route was not the token's vhost: emit nothing more.
+			// No recover here, so a panic carries on to Caddy as usual.
+			return
+		}
 		total := time.Since(tc.StartTime)
 		p := map[string]any{
 			"total_duration_ns": total.Nanoseconds(),
@@ -181,6 +202,13 @@ func (h *TraceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 
 	servErr = next.ServeHTTP(wrapped, req)
 	return servErr
+}
+
+// clusterMatches reports whether the token was signed for this cluster.
+// Fail closed: a config without a cluster id honours no token.
+func (h *TraceHandler) clusterMatches(p *TokenPayload) bool {
+	cid := h.app.ClusterID()
+	return cid != 0 && p.ClusterID == cid
 }
 
 // responseRecorder captures status + bytes + headers while still writing to w.

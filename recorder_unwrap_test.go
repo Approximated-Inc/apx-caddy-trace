@@ -184,7 +184,7 @@ func TestCaddyServerTracesStreamsWithoutStats(t *testing.T) {
 		"storage": map[string]any{"module": "file_system", "root": t.TempDir()},
 		"logging": map[string]any{"logs": map[string]any{"default": map[string]any{"level": "ERROR"}}},
 		"apps": map[string]any{
-			"apx_trace": map[string]any{"event_sink": map[string]any{"url": sink.URL, "auth_env_var": "APX_TRACE_E2E_KEY"}},
+			"apx_trace": map[string]any{"cluster_id": testClusterID, "event_sink": map[string]any{"url": sink.URL, "auth_env_var": "APX_TRACE_E2E_KEY"}},
 			"http": map[string]any{
 				"grace_period": "1s",
 				"servers": map[string]any{"edge": map[string]any{

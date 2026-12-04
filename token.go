@@ -13,8 +13,13 @@ import (
 
 // TokenPayload is the claims JSON signed into a trace token.
 // Keep in sync with the app-side signer.
+//
+// ClusterID and VhostID bind the token to one cluster and one vhost: the
+// handler compares ClusterID with the cluster the config names (TraceApp
+// ClusterID), and the vhost route's mark compares VhostID with its own.
 type TokenPayload struct {
 	DebugRequestID string `json:"dr_id"`
+	ClusterID      int64  `json:"cluster_id"`
 	VhostID        int64  `json:"vhost_id"`
 	Exp            int64  `json:"exp"`
 }
@@ -62,6 +67,12 @@ func ValidateToken(token, secret string) (*TokenPayload, error) {
 	}
 	if p.DebugRequestID == "" {
 		return nil, fmt.Errorf("%w: missing dr_id", ErrMalformedToken)
+	}
+	if p.ClusterID <= 0 {
+		return nil, fmt.Errorf("%w: missing cluster_id", ErrMalformedToken)
+	}
+	if p.VhostID <= 0 {
+		return nil, fmt.Errorf("%w: missing vhost_id", ErrMalformedToken)
 	}
 	return &p, nil
 }
