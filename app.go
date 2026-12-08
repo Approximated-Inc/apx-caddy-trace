@@ -24,6 +24,9 @@ func init() {
 type AppRef interface {
 	EmitEvent(evt Event, traceToken string)
 	Secret() string
+	// ClusterID is the cluster this config belongs to. 0 means the config
+	// names none, and every token is refused.
+	ClusterID() int64
 }
 
 // EventSinkConfig describes where the plugin posts trace events.
@@ -48,6 +51,10 @@ type EventSinkConfig struct {
 // client and the shared HMAC secret used to validate trace tokens.
 type TraceApp struct {
 	EventSink *EventSinkConfig `json:"event_sink,omitempty"`
+	// Cluster is the id of the cluster this config belongs to. A token is
+	// honoured only when its cluster_id claim equals it. Unset (an older app
+	// config) refuses every token rather than failing the config load.
+	Cluster int64 `json:"cluster_id,omitempty"`
 
 	logger  *zap.Logger
 	secret  string
@@ -93,6 +100,12 @@ func (a *TraceApp) Provision(ctx caddy.Context) error {
 	a.secret = os.Getenv(envVar)
 	if a.secret == "" {
 		return fmt.Errorf("apx_trace app: %s env var is empty", envVar)
+	}
+	if a.Cluster < 0 {
+		return fmt.Errorf("apx_trace app: cluster_id must not be negative")
+	}
+	if a.Cluster == 0 {
+		a.logger.Warn("apx_trace app: no cluster_id configured; every trace token will be refused")
 	}
 
 	bufSize := a.EventSink.BufferSize
@@ -141,6 +154,9 @@ func (a *TraceApp) Stop() error {
 
 // Secret returns the shared secret (for handlers validating tokens).
 func (a *TraceApp) Secret() string { return a.secret }
+
+// ClusterID returns the configured cluster id (0 when unset).
+func (a *TraceApp) ClusterID() int64 { return a.Cluster }
 
 // Dropped returns the cumulative count of dropped events.
 func (a *TraceApp) Dropped() uint64 { return atomic.LoadUint64(&a.dropped) }

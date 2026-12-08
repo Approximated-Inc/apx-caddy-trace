@@ -7,7 +7,8 @@ import (
 
 // metricRequestsTotal counts outer-wrapper invocations by outcome.
 // Labels:
-//   result = "no_header" | "invalid_token" | "active"
+//   result = "no_header" | "invalid_token" | "cluster_mismatch" | "active"
+//            | "vhost_mismatch" (counted by the vhost route mark, after "active")
 var metricRequestsTotal = promauto.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "apx_trace_requests_total",
